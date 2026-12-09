@@ -1,57 +1,45 @@
-# Multimodal Spatial GNN
+# Multimodal Spatial GNN | STP Open Challenge Solution
 
-## A Capstone Project for Spatial Transcriptomics-to-Proteomics Prediction
+A competition solution for predicting spatial protein expression from RNA, H&E histology, and estimated cell-type abundance. The model treats each tissue spot as a node and uses graph attention to combine its features with information from nearby spots.
 
-This repository contains the 2026 capstone project of [Yixuan Li](https://www.linkedin.com/in/yixuanli1105/) at the **Southern University of Science and Technology (SUSTech)**. The project investigates whether spatial transcriptomics, histology, and cell-composition information can be integrated with a graph neural network to predict spatial protein expression.
+**Leaderboard finish: 1st in development and 2nd in testing.** [STP Open Challenge](https://www.codabench.org/competitions/10696/) · [Leaderboard](https://www.codabench.org/competitions/10696/#/results-tab) · [Reproduce the submission](#reproducing-the-best-submission)
 
-The resulting solution ranked **1st in the development phase** and **2nd in the testing phase** of the [STP Open Challenge on Codabench](https://www.codabench.org/competitions/10696/) under the participant name `liyx2022`. The corresponding results are available on the [competition leaderboard](https://www.codabench.org/competitions/10696/#/results-tab).
+## Task and scoring
 
-## Project Overview
+The input is a glioma tissue section profiled with Visium HD spatial transcriptomics and matched H&E imagery. At each spot, the model predicts the expression of **44 CODEX protein markers** from roughly **18,000 RNA features**, image features, and cell-composition estimates. The held-out test section comes from a different tissue slice, making cross-slice generalization central to the challenge.
 
-Spatial transcriptomics measures gene expression while preserving tissue coordinates, but matched protein measurements are often more difficult or expensive to obtain. This capstone frames protein prediction as a spatial, multimodal learning problem: each measurement spot is represented as a graph node, nearby spots are connected by edges, and complementary biological and image-derived features are fused before graph message passing.
+The challenge metric, **Top-10 SCC Mean**, averages the ten highest per-protein Spearman correlations. Mean Spearman across proteins is also reported to show performance beyond the highest-scoring markers.
 
-### Research question
+## Results
 
-This capstone asks two connected questions:
+| Split | Model | Top-10 SCC Mean | Mean Spearman |
+| --- | --- | ---: | ---: |
+| STP validation | U-Net | 0.660 | 0.400 |
+| STP validation | RNA-only GAT | 0.700 | 0.630 |
+| STP validation | Multimodal GAT | **0.747** | **0.6437** |
+| STP unseen-slice test | Multimodal GAT | **0.559** | **0.324** |
 
-1. Can spatial protein abundance be predicted more accurately by jointly modeling RNA expression, tissue morphology, cell composition, and local spatial dependencies?
-2. How well does such a model generalize from an observed tissue region or slice to a spatially shifted region or an unseen slice?
+Adding histology to the graph model improved the validation Top-10 SCC Mean by **0.047** over the RNA-only GAT. The drop from **0.747** on validation to **0.559** on the held-out slice shows how much harder cross-slice prediction was in this setup.
 
-The framework therefore combines:
+## Solution
 
-- RNA expression at each spatial spot;
-- local morphology from H&E image patches;
-- estimated cell-type abundance; and
-- spatial relationships and protein co-expression priors.
-
-### Model at a glance
-
-The implemented pipeline consists of:
-
-1. **RNA preprocessing and reduction** — normalized transcriptomic features are compressed with a supervised MLP reducer.
-2. **Histology feature extraction** — multi-view H&E patches are encoded with an ImageNet-pretrained ResNet50 in the best submitted configuration.
-3. **Biological context integration** — cell2location abundance estimates are added as cell-composition features.
-4. **Multimodal fusion** — modality-specific representations are transformed and concatenated.
-5. **Spatial graph learning** — a two-layer GATv2 model propagates information between neighboring tissue spots.
-6. **Biologically informed optimization** — the training objective combines protein regression with spatial smoothness and protein co-expression regularization.
-
-The task loss is Huber regression; Spearman correlation is used for validation and final evaluation. Modality masking, input noise, feature dropout, edge dropout, self-loops, normalization, and neighbor sampling are used to improve training stability and robustness across tissue slices.
-
-## Repository Structure
-
-```text
-multimodal-spatial-gnn/
-├── cfgs/                         # Experiment configuration
-├── common/                       # Losses, metrics, optimization, and utilities
-├── data/                         # Local datasets, priors, and extracted features
-├── datasets/                     # Graph datasets and preprocessing pipeline
-├── models/                       # GATv2, fusion, and feature-reduction modules
-├── scripts/                      # Data processing, training, and inference commands
-├── trainers/                     # Training and prediction logic
-├── train.py                      # Training entry point
-├── test_final.py                 # Final inference entry point
-└── environment.yml               # Reference Conda environment
+```mermaid
+flowchart TD
+    RNA["RNA expression"] --> Reduce["Supervised MLP reducer"]
+    HE["Multi-view H&E patches"] --> Encode["ResNet50 features"]
+    Reduce --> Fusion["MLP-based feature fusion"]
+    Encode --> Fusion
+    Cell["Cell-type abundance estimates"] --> Fusion
+    Fusion --> GNN["GATv2 on a spatial radius graph"]
+    GNN --> Output["44 protein predictions per spot"]
 ```
+
+| Component | Implementation |
+| --- | --- |
+| RNA representation | A [supervised MLP reducer](models/mlp_reducer.py) compresses normalized expression into a smaller feature vector. |
+| Histology and cell composition | An ImageNet-pretrained ResNet50 [encodes multi-view H&E patches](datasets/processing/extract_image_features.py). Cell2location abundance estimates add local cell-composition features. |
+| Fusion and graph learning | An [MLP fusion module](models/fusion.py) transforms modality features before a two-layer [GATv2](models/gnn.py) aggregates information from neighboring spots. Neighbor sampling limits memory use during training. |
+| Objective | Huber regression is paired with cell-composition-aware spatial smoothness and a STRING-derived protein co-expression prior. Modality masking and dropout regularize the multimodal inputs and graph. |
 
 ## Environment Setup
 
@@ -94,9 +82,7 @@ python -c "import torch; print(torch.__version__); print(torch.version.cuda); pr
 
 ## Dataset Preparation
 
-The main STP Challenge dataset contains adjacent glioma tissue sections measured with Visium HD spatial transcriptomics, CODEX spatial proteomics, and matched H&E imaging. Its feature space includes approximately 18,085 genes and 44 protein markers at 16 μm spatial resolution. The internal training/validation split is approximately 19:1, while the held-out challenge test data come from a different tissue slice and therefore measure cross-slice generalization.
-
-The thesis also evaluates the framework on an independent renal cell carcinoma (RCC) Xenium dataset containing approximately 405 genes, 27 protein markers, and H&E images. Left and right regions of the same section form a weaker spatial distribution-shift setting. This supplementary dataset is discussed in the thesis but is not included in the default repository workflow.
+The STP Challenge dataset contains adjacent glioma tissue sections measured with Visium HD spatial transcriptomics, CODEX spatial proteomics, and matched H&E imaging. Its feature space includes approximately 18,085 genes and 44 protein markers at 16 μm spatial resolution. The internal training/validation split is approximately 19:1, while the held-out challenge test data come from a different tissue slice and therefore measure cross-slice generalization.
 
 Download the STP Challenge data from [Google Drive](https://drive.google.com/drive/folders/1eq6sbTUaWCCOKcnkei6B65rozx-VX70K), then arrange the core files as follows:
 
@@ -115,7 +101,7 @@ data/
     └── protein_coexpression_matrix.txt
 ```
 
-The large challenge data, extracted image features, and checkpoints are not stored directly in this repository. See [`data/readme.md`](data/readme.md) for further details.
+Download the challenge data, extracted image features, and checkpoints separately. See the [data directory guide](data/readme.md) for details.
 
 ## Reproducing the Best Submission
 
@@ -195,47 +181,10 @@ bash scripts/test_final.sh
 
 The default output is `logs/run_01/predictions_run_01_final.csv`.
 
-## Configuration and Experimentation
+## Experiment configuration
 
-The main experiment settings are defined in [`cfgs/gnn.yaml`](cfgs/gnn.yaml). This file controls input paths, preprocessing, graph construction, multimodal fusion, GATv2 architecture, regularization, optimization, and reproducibility settings.
+The [main YAML configuration](cfgs/gnn.yaml) controls preprocessing, graph radius, neighborhood size, fusion, training, and regularization. To run an ablation, disable H&E or cell-abundance features, change the graph neighborhood, or remove a regularizer. Set a distinct `EXP_NAME` in the training and prediction scripts for each run to keep checkpoints and predictions separate. The downloaded `best_run` configuration records the settings for the ranked submission.
 
-The thesis compares a U-Net baseline, an RNA-only GAT, and the multimodal GAT, and also investigates alternative fusion strategies, graph operators, image encoders, and training schemes. The final design uses nonlinear MLP-based fusion and GATv2Conv: GATv2 was approximately 2% better than the compared GraphSAGE and GCN variants, while MLP fusion was more stable than direct concatenation or learned linear weighting. UNI-2h was slightly better than ResNet50, but ResNet50 was retained for accessibility and reproducibility. Neighbor sampling reduced memory use without degrading performance and appeared to provide useful stochastic regularization.
+## Acknowledgements
 
-Useful follow-up ablations include disabling H&E or cell-abundance features, changing graph radius and neighborhood size, removing biological regularizers, varying H&E patch resolution and receptive field, and comparing modality masking settings. Give each experiment a distinct `EXP_NAME` in the scripts so its artifacts remain isolated.
-
-## Results and Interpretation
-
-Spearman correlation is the primary metric because it measures agreement in expression ranking while remaining insensitive to scale. The challenge score, **Top-10 SCC Mean**, averages the ten best per-protein Spearman correlations.
-
-| Evaluation setting | Top-10 SCC Mean | Mean Spearman | Interpretation |
-|---|---:|---:|---|
-| STP validation, U-Net | 0.660 | 0.400 | Image-style convolutional baseline |
-| STP validation, GAT (RNA only) | 0.700 | 0.630 | Spatial graph structure provides a clear gain |
-| STP validation, GAT (RNA + H&E) | **0.747** | **0.6437** | Best in-distribution result; ranked 1st |
-| STP unseen-slice OOD test | **0.559** | 0.324 | Cross-slice distribution shift; ranked 2nd |
-| RCC spatial holdout | 0.740 | 0.560 | Stable transfer between regions of the same section |
-
-The multimodal model's mean training Spearman was 0.6884 on the best STP run, close enough to the validation value of 0.6437 to show no severe in-distribution overfitting. Adding H&E features improved the validation Top-10 SCC Mean from 0.700 to 0.747, supporting the thesis claim that morphology complements noisy or incomplete RNA measurements.
-
-The central result is nevertheless the generalization gap: performance fell from 0.747 on the in-distribution validation split to 0.559 on an unseen glioma slice. Per-protein behavior was also heterogeneous. Structure- or microenvironment-associated markers such as MAP2, IDH1, and CD14 remained comparatively predictable on the OOD test, whereas markers including Ki67 and SMA were more difficult. Across the reported analyses, individual protein correlations spanned approximately 0.42–0.83, reflecting differences in spatial organization and biological regulation.
-
-The RCC experiment provides an informative contrast. Its training, validation, and spatial-holdout mean Spearman values were approximately 0.53, 0.52, and 0.56, respectively. Because the regions came from the same section, morphology and spatial structure were more consistent than in the cross-slice STP test. Taken together, the experiments indicate that the model handles mild within-section shift well, while stain, tissue-structure, and experimental shifts between sections remain the main challenge.
-
-The biological priors also improve interpretability: cell-composition-aware smoothness encourages locally consistent predictions only where cellular microenvironments are similar, while the STRING-derived co-expression constraint helps preserve coordinated relationships between proteins. These findings are empirical within the thesis experiments and should not be interpreted as causal or clinical validation.
-
-## Limitations and Future Work
-
-- **Cross-slice distribution shift remains the main limitation.** Stain variation, tissue architecture, and experimental noise substantially reduce performance on an unseen section. Future work should prioritize domain adaptation and pretrained domain-invariant representations for cross-sample and cross-tissue transfer.
-- **Morphology depends on image preprocessing choices.** Patch resolution, receptive-field size, and augmentation can materially affect H&E feature quality and should be evaluated systematically.
-- **External validation is still limited.** The RCC experiment measures a left-to-right split within one section, which is weaker than transfer across patients, tissues, laboratories, or measurement platforms. Broader external cohorts are needed.
-- **Upstream priors may propagate bias.** Cell2location estimates and pretrained image encoders are learned representations rather than direct ground truth; their uncertainty should be modeled explicitly.
-- **Performance varies considerably by protein.** Future work should investigate protein-specific uncertainty, regulatory complexity, and whether adaptive or pathway-aware objectives help difficult markers.
-- **Reproducibility and performance trade off.** Pathology foundation models such as UNI-2h showed a small gain but require controlled access and further tuning; systematic benchmarking against ResNet50 remains useful.
-- **Compute remains non-trivial.** Neighbor sampling controls graph memory usage, but whole-slide feature extraction is still expensive. More efficient encoders, caching, and scalable graph construction would improve accessibility.
-
-## Author and Acknowledgements
-
-**Yixuan Li** — [LinkedIn](https://www.linkedin.com/in/yixuanli1105/)<br>
-Capstone Project, Southern University of Science and Technology (SUSTech), 2026
-
-This project was developed using data and evaluation infrastructure provided by the STP Open Challenge. The repository is intended for academic research and reproducibility.
+Thanks to the STP Open Challenge organizers for providing the challenge datasets and evaluation infrastructure.
